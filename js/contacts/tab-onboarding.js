@@ -1,15 +1,53 @@
 // js/contacts/tab-onboarding.js
-// Contact Onboarding Tab (NYFO only) — NYFO email + three employee leads
+// Contact Onboarding Tab — fields come from project_contact_fields (contact_tab = 'onboarding')
 
 import { escapeHtml } from "../utilities.js";
 
 const API_BASE = "https://client-portal-api.dennis-e64.workers.dev";
 
-const LEAD_FIELDS = [
-  { key: "nyfo_client_lead", label: "Client Lead" },
-  { key: "nyfo_home_visit_lead", label: "Home Visit Lead" },
-  { key: "nyfo_back_end_lead", label: "Back End Lead" }
-];
+function inputHtml(f, value) {
+  const id = `onb_${f.field_key}`;
+  const style = `display:block; width:100%; margin:4px 0 14px;`;
+  const type = f.input_type || "text";
+
+  if (type === "select") {
+    const opts = Array.isArray(f.options) ? f.options : [];
+    const known = opts.some(o => o.value === value);
+    const html = [`<option value="">— Unassigned —</option>`];
+    if (value && !known) {
+      html.push(`<option value="${escapeHtml(value)}" selected>(Former/unknown: ${escapeHtml(value)})</option>`);
+    }
+    for (const o of opts) {
+      html.push(`<option value="${escapeHtml(o.value)}"${o.value === value ? " selected" : ""}>${escapeHtml(o.label)}</option>`);
+    }
+    return `<select id="${id}" name="${escapeHtml(f.field_key)}" style="${style}">${html.join("")}</select>`;
+  }
+
+  if (type === "textarea") {
+    return `<textarea id="${id}" name="${escapeHtml(f.field_key)}" rows="3" style="${style}">${escapeHtml(value)}</textarea>`;
+  }
+
+  const htmlType = ["email", "date", "tel", "number"].includes(type) ? type : "text";
+  return `<input type="${htmlType}" id="${id}" name="${escapeHtml(f.field_key)}" value="${escapeHtml(value)}" style="${style}">`;
+}
+
+function sectionsHtml(fields, values) {
+  const groups = new Map();
+  for (const f of fields) {
+    const s = f.section || "";
+    if (!groups.has(s)) groups.set(s, []);
+    groups.get(s).push(f);
+  }
+  let out = "";
+  for (const [section, list] of groups) {
+    if (section) out += `<h3 style="margin:16px 0 8px;">${escapeHtml(section)}</h3>`;
+    out += list.map(f => `
+      <label for="onb_${escapeHtml(f.field_key)}">${escapeHtml(f.label)}</label>
+      ${inputHtml(f, values[f.field_key] || "")}
+    `).join("");
+  }
+  return out;
+}
 
 export async function renderContactOnboarding(container, portalState) {
   const contactId = portalState.selectedContactId;
@@ -37,51 +75,27 @@ export async function renderContactOnboarding(container, portalState) {
     container.contains(body);
 
   try {
-    const p = new URLSearchParams({ project, contact_id: contactId });
-    const [empRes, curRes] = await Promise.all([
-      fetch(`${API_BASE}/api/contact_onboarding/employees?${new URLSearchParams({ project })}`, { cache: "no-cache" }),
-      fetch(`${API_BASE}/api/contact_onboarding?${p}`, { cache: "no-cache" })
+    const [cfgRes, curRes] = await Promise.all([
+      fetch(`${API_BASE}/api/contact_onboarding/fields?${new URLSearchParams({ project })}`, { cache: "no-cache" }),
+      fetch(`${API_BASE}/api/contact_onboarding?${new URLSearchParams({ project, contact_id: contactId })}`, { cache: "no-cache" })
     ]);
 
-    const employees = await empRes.json();
+    const fields = await cfgRes.json();
     const current = await curRes.json();
 
-    if (!empRes.ok) throw new Error(employees?.error || `Employees: HTTP ${empRes.status}`);
+    if (!cfgRes.ok) throw new Error(fields?.error || `Fields: HTTP ${cfgRes.status}`);
     if (!curRes.ok) throw new Error(current?.error || `Contact: HTTP ${curRes.status}`);
     if (!stillHere()) return;
 
-    const empList = Array.isArray(employees) ? employees : [];
-
-    const optionsFor = saved => {
-      const known = empList.some(e => e.contact_id === saved);
-      const opts = [`<option value="">— Unassigned —</option>`];
-      // Keep a saved value visible even if that person is no longer an Employee
-      if (saved && !known) {
-        opts.push(`<option value="${escapeHtml(saved)}" selected>(Former/unknown: ${escapeHtml(saved)})</option>`);
-      }
-      for (const e of empList) {
-        opts.push(
-          `<option value="${escapeHtml(e.contact_id)}"${e.contact_id === saved ? " selected" : ""}>${escapeHtml(e.name)}</option>`
-        );
-      }
-      return opts.join("");
-    };
+    const fieldList = Array.isArray(fields) ? fields : [];
+    if (!fieldList.length) {
+      body.innerHTML = `<p>No onboarding fields are configured for this project.</p>`;
+      return;
+    }
 
     body.innerHTML = `
       <form id="onboardingForm" style="max-width:520px;">
-        <label for="onbEmailNyfo">NYFO Email</label>
-        <input type="email" id="onbEmailNyfo" name="email_nyfo"
-               value="${escapeHtml(current.email_nyfo || "")}"
-               style="display:block; width:100%; margin:4px 0 14px;">
-
-        ${LEAD_FIELDS.map(f => `
-          <label for="onb_${f.key}">${f.label}</label>
-          <select id="onb_${f.key}" name="${f.key}"
-                  style="display:block; width:100%; margin:4px 0 14px;">
-            ${optionsFor(current[f.key] || "")}
-          </select>
-        `).join("")}
-
+        ${sectionsHtml(fieldList, current)}
         <button type="submit" class="btn-primary" id="onbSave">Save</button>
         <span id="onbMessage" role="status" style="margin-left:10px;"></span>
       </form>`;
@@ -96,14 +110,14 @@ export async function renderContactOnboarding(container, portalState) {
       saveBtn.textContent = "Saving…";
       msg.textContent = "";
 
-      const payload = { project, contact_id: contactId, email_nyfo: form.email_nyfo.value };
-      LEAD_FIELDS.forEach(f => { payload[f.key] = form[f.key].value; });
+      const values = {};
+      fieldList.forEach(f => { values[f.field_key] = form.elements[f.field_key]?.value ?? ""; });
 
       try {
         const res = await fetch(`${API_BASE}/api/contact_onboarding`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload)
+          body: JSON.stringify({ project, contact_id: contactId, values })
         });
         const result = await res.json().catch(() => ({}));
         if (!res.ok || !result.success) throw new Error(result?.error || `HTTP ${res.status}`);
