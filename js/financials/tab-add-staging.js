@@ -1,4 +1,3 @@
-
 // financials/tab-add-staging.js
 // Non-SNF staging subsystem for the Financials "Add" tab.
 
@@ -700,6 +699,296 @@ window.insertStagingRow = function (id) {
 };
 
 /* =========================================================
+   CREATE MISSING CONTACTS (BULK)
+
+   Creates one contact per unique customer name for records
+   whose last match result was "no_matches", then re-runs
+   matching. No revenue is inserted.
+========================================================= */
+
+const MISSING_CONTACT_CHUNK = 20;
+
+const BUSINESS_NAME_PATTERN =
+  /\b(inc|llc|ltd|corp|corporation|co|company|group|services|service|solutions|associates|partners|partnership|enterprises|holdings|consulting|studio|studios|agency|foundation|church|school|bank|clinic|center|centre|dental|law|realty|properties|design|media|marketing|construction|trust)\b/i;
+
+function normalizeCustomerName(value) {
+  return String(value ?? "")
+    .normalize("NFC")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function splitCustomerName(name) {
+  const tokens = name.split(" ");
+
+  const looksLikePerson =
+    tokens.length >= 2 &&
+    tokens.length <= 3 &&
+    !/[\d&,@:\/]/.test(name) &&
+    !BUSINESS_NAME_PATTERN.test(name);
+
+  if (looksLikePerson) {
+    return {
+      first_name: tokens[0],
+      last_name: tokens.slice(1).join(" "),
+      business_name: null
+    };
+  }
+
+  return {
+    first_name: null,
+    last_name: null,
+    business_name: name
+  };
+}
+
+function getMissingContactGroups(state) {
+  const groups = new Map();
+
+  for (const result of state.results.values()) {
+    if (result?.outcome !== "no_matches") {
+      continue;
+    }
+
+    const name = normalizeCustomerName(
+      result.customer_name
+    );
+
+    if (!name) {
+      continue;
+    }
+
+    const key = name.toLowerCase();
+
+    if (!groups.has(key)) {
+      groups.set(key, { name, rowIds: [] });
+    }
+
+    groups.get(key).rowIds.push(String(result.id));
+  }
+
+  return [...groups.values()];
+}
+
+async function createMissingContacts() {
+  let project;
+
+  try {
+    project = requireNonSnfProject();
+    requireEditPermission();
+  } catch (err) {
+    showActionError(err);
+    return;
+  }
+
+  const state = getStagingState(project);
+  const container = document.getElementById(
+    "stagingGrid"
+  );
+
+  if (state.busy || !container) {
+    return;
+  }
+
+  const groups = getMissingContactGroups(state);
+
+  if (!groups.length) {
+    alert(
+      "No unmatched customers were found. " +
+      "Run Match All Contacts first."
+    );
+    return;
+  }
+
+  const type =
+    state.defaultContactType ||
+    state.contactTypes.find(
+      (item) => item.value === "Client"
+    )?.value ||
+    "";
+
+  if (
+    !type ||
+    !state.contactTypes.some(
+      (item) => item.value === type
+    )
+  ) {
+    alert(
+      "Choose a default contact type under " +
+      "New contact settings first."
+    );
+    return;
+  }
+
+  const preview = groups
+    .slice(0, 15)
+    .map((group) => group.name)
+    .join("\n");
+
+  const confirmed = window.confirm(
+    `Create ${groups.length} new contact(s) with type "${type}"?\n\n` +
+    `${preview}` +
+    (groups.length > 15
+      ? `\n...and ${groups.length - 15} more`
+      : "") +
+    "\n\nCustomers with similar-name suggestions are not included. " +
+    "Matching will re-run automatically afterward. " +
+    "No revenue is added."
+  );
+
+  if (!confirmed) {
+    return;
+  }
+
+  const nowIso = new Date().toISOString();
+
+  const payloads = groups.map((group) => {
+    const parts = splitCustomerName(group.name);
+
+    return {
+      contact_id: `stg-${group.rowIds[0].toLowerCase()}`,
+      project,
+      first_name: parts.first_name,
+      last_name: parts.last_name,
+      business_name: parts.business_name,
+      email: null,
+      contact_type: type,
+      contact_name:
+        [parts.first_name, parts.last_name]
+          .filter(Boolean)
+          .join(" ") ||
+        parts.business_name,
+      created_at: nowIso
+    };
+  });
+
+  state.busy = true;
+  state.error = "";
+  state.openRowId = null;
+
+  let created = 0;
+  let failed = false;
+
+  renderStagingGrid();
+
+  try {
+    for (
+      let offset = 0;
+      offset < payloads.length;
+      offset += MISSING_CONTACT_CHUNK
+    ) {
+      if (!isCurrentGrid(project, container)) {
+        throw new Error(
+          "Stopped because the project or screen changed. " +
+          "Contacts already created remain saved."
+        );
+      }
+
+      requireEditPermission();
+
+      const chunk = payloads.slice(
+        offset,
+        offset + MISSING_CONTACT_CHUNK
+      );
+
+      state.message =
+        `Creating contacts ${offset + 1}–` +
+        `${offset + chunk.length} of ${payloads.length}...`;
+
+      renderStagingGrid();
+
+      const response = await fetch(
+        "https://contacts-module.dennis-e64.workers.dev/contacts/add",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify(chunk)
+        }
+      );
+
+      const text = await response.text();
+
+      let data = null;
+
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch {
+        throw new Error(
+          "The Contacts Worker returned an unreadable response " +
+          `(${response.status}).`
+        );
+      }
+
+      if (!response.ok) {
+        throw new Error(
+          typeof data?.error === "string"
+            ? data.error
+            : typeof data?.error?.message === "string"
+              ? data.error.message
+              : `Contact creation failed (${response.status}).`
+        );
+      }
+
+      const saved = Array.isArray(data)
+        ? data
+        : data
+          ? [data]
+          : [];
+
+      const savedIds = new Set(
+        saved.map((contact) => contact.contact_id)
+      );
+
+      if (
+        saved.length !== chunk.length ||
+        chunk.some(
+          (item) => !savedIds.has(item.contact_id)
+        )
+      ) {
+        throw new Error(
+          "The Contacts Worker response did not confirm " +
+          "every contact in this batch."
+        );
+      }
+
+      created += chunk.length;
+    }
+  } catch (err) {
+    failed = true;
+
+    state.error =
+      (err.message || "Contact creation failed.") +
+      `\n\n${created} of ${payloads.length} contact(s) were confirmed ` +
+      "before this stopped. Click Match All Contacts to pick up any " +
+      "that were saved, then run Create Missing Contacts again for the rest.";
+
+    state.message =
+      "No invoice assignment or revenue insertion was performed.";
+  } finally {
+    state.busy = false;
+
+    if (isCurrentGrid(project, container)) {
+      renderStagingGrid();
+    }
+  }
+
+  if (failed || !isCurrentGrid(project, container)) {
+    return;
+  }
+
+  await runPopulateAll();
+
+  state.message =
+    `Created ${created} contact(s), then re-ran matching ` +
+    `(${state.processed} invoice(s) checked). ` +
+    "Review any remaining items, then use Step 3.";
+
+  renderStagingGrid();
+}
+
+/* =========================================================
    GRID RENDERING
 ========================================================= */
 
@@ -1016,6 +1305,7 @@ function renderStagingGrid() {
       <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;">
         ${canEdit ? `
           <button id="btnPopulateAll" type="button" class="btn-primary" ${state.busy ? "disabled" : ""}>${state.busy ? "Working..." : "Match All Contacts"}</button>
+          <button id="btnCreateMissing" type="button" class="btn-secondary" ${state.busy || !getMissingContactGroups(state).length ? "disabled" : ""}>Create Missing Contacts (${getMissingContactGroups(state).length})</button>
         ` : ""}
         <button id="refreshStagingGrid" type="button" class="btn-secondary" ${state.busy ? "disabled" : ""}>Refresh Records</button>
       </div>
@@ -1175,6 +1465,12 @@ function renderStagingGrid() {
     "#btnPopulateAll"
   )?.addEventListener("click", () => {
     runPopulateAll();
+  });
+
+  container.querySelector(
+    "#btnCreateMissing"
+  )?.addEventListener("click", () => {
+    createMissingContacts();
   });
 
   container.querySelector(
