@@ -1,7 +1,7 @@
 // js/contacts/tab-onboarding.js
 // Contact Onboarding Tab — fields come from project_contact_fields (contact_tab = 'onboarding')
-// Any field whose key ends in "_lead" (or input_type = "multiselect") renders as checkboxes.
-// Multi values are stored as ";"-separated strings (e.g. "Alice Tseng;Dennis Riley")
+// Lead fields (key ends in "_lead", or input_type = "multiselect") render as ONE dropdown,
+// with a "+ Add another" link for the rare shared case. Stored as ";"-separated values.
 
 import { escapeHtml } from "../utilities.js";
 
@@ -14,42 +14,45 @@ const splitVals = v =>
 const isMulti = f =>
   f.input_type === "multiselect" || /_lead$/.test(f.field_key || "");
 
+function optionsHtml(f, value) {
+  const opts = Array.isArray(f.options) ? f.options : [];
+  const known = opts.some(o => o.value === value);
+  const html = [`<option value="">— Unassigned —</option>`];
+  if (value && !known) {
+    html.push(`<option value="${escapeHtml(value)}" selected>(Former/unknown: ${escapeHtml(value)})</option>`);
+  }
+  for (const o of opts) {
+    html.push(`<option value="${escapeHtml(o.value)}"${o.value === value ? " selected" : ""}>${escapeHtml(o.label)}</option>`);
+  }
+  return html.join("");
+}
+
+function leadRowHtml(f, value) {
+  return `
+    <div class="lead-row" style="display:flex; gap:6px; align-items:center; margin:4px 0;">
+      <select data-lead="${escapeHtml(f.field_key)}" style="flex:1;">${optionsHtml(f, value)}</select>
+      <button type="button" data-remove-lead title="Remove" aria-label="Remove"
+        style="border:none; background:none; cursor:pointer; font-size:16px; color:#888;">✕</button>
+    </div>`;
+}
+
 function inputHtml(f, value) {
   const id = `onb_${f.field_key}`;
   const style = `display:block; width:100%; margin:4px 0 14px;`;
-  const type = isMulti(f) ? "multiselect" : (f.input_type || "text");
+  const type = f.input_type || "text";
 
-  if (type === "multiselect") {
-    const opts = Array.isArray(f.options) ? f.options : [];
-    const selected = splitVals(value);
-    const knownVals = new Set(opts.map(o => o.value));
-    const unknown = selected.filter(v => !knownVals.has(v));
-
-    const box = (val, label, checked) => `
-      <label style="display:block; margin:2px 0; font-weight:normal;">
-        <input type="checkbox" data-ms="${escapeHtml(f.field_key)}" value="${escapeHtml(val)}"${checked ? " checked" : ""}>
-        ${escapeHtml(label)}
-      </label>`;
-
-    const html = [
-      ...unknown.map(v => box(v, `(Former/unknown: ${v})`, true)),
-      ...opts.map(o => box(o.value, o.label, selected.includes(o.value)))
-    ].join("");
-
-    return `<div id="${id}" style="margin:4px 0 14px;">${html || "<em>No options configured</em>"}</div>`;
+  if (isMulti(f)) {
+    const vals = splitVals(value);
+    const rows = (vals.length ? vals : [""]).map(v => leadRowHtml(f, v)).join("");
+    return `
+      <div id="${id}" data-lead-wrap="${escapeHtml(f.field_key)}" style="margin:4px 0 14px;">
+        <div data-lead-rows>${rows}</div>
+        <a href="#" data-add-lead="${escapeHtml(f.field_key)}" style="font-size:13px;">+ Add another</a>
+      </div>`;
   }
 
   if (type === "select") {
-    const opts = Array.isArray(f.options) ? f.options : [];
-    const known = opts.some(o => o.value === value);
-    const html = [`<option value="">— Unassigned —</option>`];
-    if (value && !known) {
-      html.push(`<option value="${escapeHtml(value)}" selected>(Former/unknown: ${escapeHtml(value)})</option>`);
-    }
-    for (const o of opts) {
-      html.push(`<option value="${escapeHtml(o.value)}"${o.value === value ? " selected" : ""}>${escapeHtml(o.label)}</option>`);
-    }
-    return `<select id="${id}" name="${escapeHtml(f.field_key)}" style="${style}">${html.join("")}</select>`;
+    return `<select id="${id}" name="${escapeHtml(f.field_key)}" style="${style}">${optionsHtml(f, value)}</select>`;
   }
 
   if (type === "textarea") {
@@ -82,15 +85,42 @@ function collectValues(form, fieldList) {
   const values = {};
   fieldList.forEach(f => {
     if (isMulti(f)) {
-      values[f.field_key] = [...form.querySelectorAll("input[data-ms]:checked")]
-        .filter(cb => cb.dataset.ms === f.field_key)
-        .map(cb => cb.value)
-        .join(SEP);
+      const wrap = form.querySelector(`[data-lead-wrap="${f.field_key}"]`);
+      const picked = [...(wrap?.querySelectorAll("select") || [])]
+        .map(s => s.value.trim())
+        .filter(Boolean);
+      values[f.field_key] = [...new Set(picked)].join(SEP);
     } else {
       values[f.field_key] = form.elements[f.field_key]?.value ?? "";
     }
   });
   return values;
+}
+
+function wireLeadControls(form, fieldList) {
+  form.addEventListener("click", event => {
+    const addLink = event.target.closest("[data-add-lead]");
+    if (addLink) {
+      event.preventDefault();
+      const key = addLink.dataset.addLead;
+      const f = fieldList.find(x => x.field_key === key);
+      const rows = form.querySelector(`[data-lead-wrap="${key}"] [data-lead-rows]`);
+      if (f && rows) rows.insertAdjacentHTML("beforeend", leadRowHtml(f, ""));
+      return;
+    }
+
+    const removeBtn = event.target.closest("[data-remove-lead]");
+    if (removeBtn) {
+      const row = removeBtn.closest(".lead-row");
+      const rows = row?.parentElement;
+      if (!row || !rows) return;
+      if (rows.querySelectorAll(".lead-row").length > 1) {
+        row.remove();
+      } else {
+        row.querySelector("select").value = "";
+      }
+    }
+  });
 }
 
 export async function renderContactOnboarding(container, portalState) {
@@ -147,6 +177,8 @@ export async function renderContactOnboarding(container, portalState) {
     const form = body.querySelector("#onboardingForm");
     const saveBtn = body.querySelector("#onbSave");
     const msg = body.querySelector("#onbMessage");
+
+    wireLeadControls(form, fieldList);
 
     form.addEventListener("submit", async event => {
       event.preventDefault();
