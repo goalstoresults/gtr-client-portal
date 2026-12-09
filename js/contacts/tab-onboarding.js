@@ -1,7 +1,7 @@
 // js/contacts/tab-onboarding.js
 // Contact Onboarding Tab — fields come from project_contact_fields (contact_tab = 'onboarding')
-// Supports input_type: text, email, date, tel, number, textarea, select, multiselect
-// multiselect values are stored as ";"-separated strings (e.g. "id1;id2")
+// Any field whose key ends in "_lead" (or input_type = "multiselect") renders as checkboxes.
+// Multi values are stored as ";"-separated strings (e.g. "Alice Tseng;Dennis Riley")
 
 import { escapeHtml } from "../utilities.js";
 
@@ -11,10 +11,13 @@ const SEP = ";";
 const splitVals = v =>
   String(v || "").split(SEP).map(s => s.trim()).filter(Boolean);
 
+const isMulti = f =>
+  f.input_type === "multiselect" || /_lead$/.test(f.field_key || "");
+
 function inputHtml(f, value) {
   const id = `onb_${f.field_key}`;
   const style = `display:block; width:100%; margin:4px 0 14px;`;
-  const type = f.input_type || "text";
+  const type = isMulti(f) ? "multiselect" : (f.input_type || "text");
 
   if (type === "multiselect") {
     const opts = Array.isArray(f.options) ? f.options : [];
@@ -68,7 +71,7 @@ function sectionsHtml(fields, values) {
   for (const [section, list] of groups) {
     if (section) out += `<h3 style="margin:16px 0 8px;">${escapeHtml(section)}</h3>`;
     out += list.map(f => `
-      <label${f.input_type === "multiselect" ? "" : ` for="onb_${escapeHtml(f.field_key)}"`}>${escapeHtml(f.label)}</label>
+      <label${isMulti(f) ? "" : ` for="onb_${escapeHtml(f.field_key)}"`}>${escapeHtml(f.label)}</label>
       ${inputHtml(f, values[f.field_key] || "")}
     `).join("");
   }
@@ -78,7 +81,7 @@ function sectionsHtml(fields, values) {
 function collectValues(form, fieldList) {
   const values = {};
   fieldList.forEach(f => {
-    if (f.input_type === "multiselect") {
+    if (isMulti(f)) {
       values[f.field_key] = [...form.querySelectorAll("input[data-ms]:checked")]
         .filter(cb => cb.dataset.ms === f.field_key)
         .map(cb => cb.value)
