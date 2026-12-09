@@ -1,14 +1,40 @@
 // js/contacts/tab-onboarding.js
 // Contact Onboarding Tab — fields come from project_contact_fields (contact_tab = 'onboarding')
+// Supports input_type: text, email, date, tel, number, textarea, select, multiselect
+// multiselect values are stored as ";"-separated strings (e.g. "id1;id2")
 
 import { escapeHtml } from "../utilities.js";
 
 const API_BASE = "https://client-portal-api.dennis-e64.workers.dev";
+const SEP = ";";
+
+const splitVals = v =>
+  String(v || "").split(SEP).map(s => s.trim()).filter(Boolean);
 
 function inputHtml(f, value) {
   const id = `onb_${f.field_key}`;
   const style = `display:block; width:100%; margin:4px 0 14px;`;
   const type = f.input_type || "text";
+
+  if (type === "multiselect") {
+    const opts = Array.isArray(f.options) ? f.options : [];
+    const selected = splitVals(value);
+    const knownVals = new Set(opts.map(o => o.value));
+    const unknown = selected.filter(v => !knownVals.has(v));
+
+    const box = (val, label, checked) => `
+      <label style="display:block; margin:2px 0; font-weight:normal;">
+        <input type="checkbox" data-ms="${escapeHtml(f.field_key)}" value="${escapeHtml(val)}"${checked ? " checked" : ""}>
+        ${escapeHtml(label)}
+      </label>`;
+
+    const html = [
+      ...unknown.map(v => box(v, `(Former/unknown: ${v})`, true)),
+      ...opts.map(o => box(o.value, o.label, selected.includes(o.value)))
+    ].join("");
+
+    return `<div id="${id}" style="margin:4px 0 14px;">${html || "<em>No options configured</em>"}</div>`;
+  }
 
   if (type === "select") {
     const opts = Array.isArray(f.options) ? f.options : [];
@@ -42,11 +68,26 @@ function sectionsHtml(fields, values) {
   for (const [section, list] of groups) {
     if (section) out += `<h3 style="margin:16px 0 8px;">${escapeHtml(section)}</h3>`;
     out += list.map(f => `
-      <label for="onb_${escapeHtml(f.field_key)}">${escapeHtml(f.label)}</label>
+      <label${f.input_type === "multiselect" ? "" : ` for="onb_${escapeHtml(f.field_key)}"`}>${escapeHtml(f.label)}</label>
       ${inputHtml(f, values[f.field_key] || "")}
     `).join("");
   }
   return out;
+}
+
+function collectValues(form, fieldList) {
+  const values = {};
+  fieldList.forEach(f => {
+    if (f.input_type === "multiselect") {
+      values[f.field_key] = [...form.querySelectorAll("input[data-ms]:checked")]
+        .filter(cb => cb.dataset.ms === f.field_key)
+        .map(cb => cb.value)
+        .join(SEP);
+    } else {
+      values[f.field_key] = form.elements[f.field_key]?.value ?? "";
+    }
+  });
+  return values;
 }
 
 export async function renderContactOnboarding(container, portalState) {
@@ -110,8 +151,7 @@ export async function renderContactOnboarding(container, portalState) {
       saveBtn.textContent = "Saving…";
       msg.textContent = "";
 
-      const values = {};
-      fieldList.forEach(f => { values[f.field_key] = form.elements[f.field_key]?.value ?? ""; });
+      const values = collectValues(form, fieldList);
 
       try {
         const res = await fetch(`${API_BASE}/api/contact_onboarding`, {
