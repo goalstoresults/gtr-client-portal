@@ -1,11 +1,7 @@
 // js/nyfo/client-admin.js
 // NYFO > Clients — contacts where contact_type = Client, with search, sort, and inline Edit.
 
-import { escapeHtml } from "../utilities.js";
-import { splitVals, sectionsHtml, collectValues, wireLeadControls } from "../shared/onboarding-fields.js";
-
 const CONTACTS_API = "https://contacts-module.dennis-e64.workers.dev";
-const ONBOARDING_API = "https://client-portal-api.dennis-e64.workers.dev";
 
 const COLUMNS = [
   { key: "client_name",           label: "Client" },
@@ -16,6 +12,19 @@ const COLUMNS = [
   { key: "nyfo_fiduciary_lead",   label: "Fiduc" },
   { key: "onboarding_start_date", label: "Start Date", type: "date" }
 ];
+
+const EDIT_FIELDS = COLUMNS.filter(c => c.key !== "client_name");
+
+const escapeHtml = v =>
+  String(v ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
+const splitVals = v =>
+  String(v || "").split(/[;,|]+/).map(s => s.trim()).filter(Boolean);
 
 const clientName = c => {
   const person = [c.last_name, c.first_name].filter(Boolean).join(", ");
@@ -40,6 +49,14 @@ function parseDate(v) {
 function fmtDate(v) {
   const d = parseDate(v);
   return d ? `${d.getMonth() + 1}/${d.getDate()}/${String(d.getFullYear()).slice(2)}` : "";
+}
+
+function toInputDate(v) {
+  const d = parseDate(v);
+  if (!d) return "";
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${mm}-${dd}`;
 }
 
 function cellText(c, col) {
@@ -89,29 +106,21 @@ export async function renderClientAdmin(container, portalState) {
     const alive = () => container.contains(tableDiv) && portalState.project === project;
 
     let clients = [];
-    let fields = [];
     let appliedSearch = "";
     let sortField = "client_name";
     let sortDir = "asc";
     let openId = null;
 
-    const [clientsRes, fieldsRes] = await Promise.all([
-      fetch(`${CONTACTS_API}/nyfo/clients?${new URLSearchParams({ project })}`, { cache: "no-cache" }),
-      fetch(`${ONBOARDING_API}/api/contact_onboarding/fields?${new URLSearchParams({ project })}`, { cache: "no-cache" })
-    ]);
-    const clientsData = await clientsRes.json();
-    const fieldsData = await fieldsRes.json();
-
-    if (!clientsRes.ok) throw new Error(clientsData?.error || `Clients: HTTP ${clientsRes.status}`);
-    if (!fieldsRes.ok) throw new Error(fieldsData?.error || `Fields: HTTP ${fieldsRes.status}`);
+    const res = await fetch(
+      `${CONTACTS_API}/nyfo/clients?${new URLSearchParams({ project })}`,
+      { cache: "no-cache" }
+    );
+    const data = await res.json();
+    if (!res.ok) throw new Error(data?.error || `Clients: HTTP ${res.status}`);
     if (!alive()) return;
 
-    clients = Array.isArray(clientsData) ? clientsData : [];
-    fields = Array.isArray(fieldsData) ? fieldsData : [];
+    clients = Array.isArray(data) ? data : [];
 
-    /* -------------------------------------------------------
-       FILTER + SORT
-    ------------------------------------------------------- */
     function visibleClients() {
       const q = appliedSearch.trim().toLowerCase();
       let list = clients;
@@ -140,9 +149,89 @@ export async function renderClientAdmin(container, portalState) {
       });
     }
 
-    /* -------------------------------------------------------
-       RENDER TABLE
-    ------------------------------------------------------- */
+    function editFormHtml(c) {
+      const inputs = EDIT_FIELDS.map(col => {
+        if (col.type === "date") {
+          return `
+            <label style="display:block; margin-bottom:8px;">
+              <span>${escapeHtml(col.label)}</span><br>
+              <input type="date" name="${col.key}" value="${escapeHtml(toInputDate(c[col.key]))}">
+            </label>`;
+        }
+        return `
+          <label style="display:block; margin-bottom:8px;">
+            <span>${escapeHtml(col.label)}</span><br>
+            <input type="text" name="${col.key}" value="${escapeHtml(c[col.key] || "")}" style="width:100%;">
+          </label>`;
+      }).join("");
+
+      return `
+        <form style="max-width:520px;">
+          <div style="font-size:0.8em; color:#666; margin-bottom:8px;">
+            Separate multiple names with commas.
+          </div>
+          ${inputs}
+          <button type="submit" class="btn-primary" data-save>Save</button>
+          <button type="button" class="secondary" data-cancel style="margin-left:6px;">Cancel</button>
+          <span data-msg role="status" style="margin-left:10px;"></span>
+        </form>`;
+    }
+
+    function wireEditForm(contactId) {
+      const holder = tableDiv.querySelector(`[data-edit-body="${CSS.escape(contactId)}"]`);
+      const row = clients.find(c => c.contact_id === contactId);
+      if (!holder || !row) return;
+
+      holder.innerHTML = editFormHtml(row);
+
+      const form = holder.querySelector("form");
+      const saveBtn = holder.querySelector("[data-save]");
+      const msg = holder.querySelector("[data-msg]");
+
+      holder.querySelector("[data-cancel]").addEventListener("click", () => {
+        openId = null;
+        renderTable();
+      });
+
+      form.addEventListener("submit", async event => {
+        event.preventDefault();
+        saveBtn.disabled = true;
+        saveBtn.textContent = "Saving…";
+        msg.textContent = "";
+
+        const values = {};
+        EDIT_FIELDS.forEach(col => {
+          const v = form.elements[col.key].value.trim();
+          values[col.key] = v === "" ? null : v;
+        });
+
+        try {
+          const saveRes = await fetch(
+            `${CONTACTS_API}/contacts/edit/${encodeURIComponent(contactId)}`,
+            {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(values)
+            }
+          );
+          const result = await saveRes.json().catch(() => ({}));
+          if (!saveRes.ok || result.status === "error") {
+            throw new Error(result?.error || `HTTP ${saveRes.status}`);
+          }
+
+          Object.assign(row, values);
+          openId = null;
+          renderTable();
+        } catch (err) {
+          console.error("[Clients] Save failed:", err);
+          msg.textContent = `Save failed: ${err.message || "Unknown error"}`;
+          msg.style.color = "#dc3545";
+          saveBtn.disabled = false;
+          saveBtn.textContent = "Save";
+        }
+      });
+    }
+
     function renderTable() {
       const sorted = visibleClients();
 
@@ -173,7 +262,7 @@ export async function renderClientAdmin(container, portalState) {
         const editRow = editing ? `
           <tr class="client-edit-row">
             <td colspan="${COLUMNS.length + 1}" style="padding:12px 16px;">
-              <div data-edit-body="${escapeHtml(c.contact_id)}">(loading…)</div>
+              <div data-edit-body="${escapeHtml(c.contact_id)}"></div>
             </td>
           </tr>` : "";
 
@@ -211,83 +300,9 @@ export async function renderClientAdmin(container, portalState) {
         });
       });
 
-      if (openId) loadEditForm(openId);
+      if (openId) wireEditForm(openId);
     }
 
-    /* -------------------------------------------------------
-       INLINE EDIT FORM
-    ------------------------------------------------------- */
-    async function loadEditForm(contactId) {
-      const holder = tableDiv.querySelector(`[data-edit-body="${CSS.escape(contactId)}"]`);
-      if (!holder) return;
-
-      try {
-        const res = await fetch(
-          `${ONBOARDING_API}/api/contact_onboarding?${new URLSearchParams({ project, contact_id: contactId })}`,
-          { cache: "no-cache" }
-        );
-        const current = await res.json();
-        if (!res.ok) throw new Error(current?.error || `HTTP ${res.status}`);
-        if (!alive() || openId !== contactId) return;
-
-        holder.innerHTML = `
-          <form style="max-width:520px;">
-            ${sectionsHtml(fields, current, "ca")}
-            <button type="submit" class="btn-primary" data-save>Save</button>
-            <button type="button" class="secondary" data-cancel style="margin-left:6px;">Cancel</button>
-            <span data-msg role="status" style="margin-left:10px;"></span>
-          </form>`;
-
-        const form = holder.querySelector("form");
-        const saveBtn = holder.querySelector("[data-save]");
-        const msg = holder.querySelector("[data-msg]");
-
-        wireLeadControls(form, fields);
-
-        holder.querySelector("[data-cancel]").addEventListener("click", () => {
-          openId = null;
-          renderTable();
-        });
-
-        form.addEventListener("submit", async event => {
-          event.preventDefault();
-          saveBtn.disabled = true;
-          saveBtn.textContent = "Saving…";
-          msg.textContent = "";
-
-          const values = collectValues(form, fields);
-
-          try {
-            const saveRes = await fetch(`${ONBOARDING_API}/api/contact_onboarding`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ project, contact_id: contactId, values })
-            });
-            const result = await saveRes.json().catch(() => ({}));
-            if (!saveRes.ok || !result.success) throw new Error(result?.error || `HTTP ${saveRes.status}`);
-
-            const row = clients.find(c => c.contact_id === contactId);
-            if (row) Object.assign(row, values);
-
-            openId = null;
-            renderTable();
-          } catch (err) {
-            console.error("[Clients] Save failed:", err);
-            msg.textContent = `Save failed: ${err.message || "Unknown error"}`;
-            msg.style.color = "#dc3545";
-            saveBtn.disabled = false;
-            saveBtn.textContent = "Save";
-          }
-        });
-      } catch (err) {
-        console.error("[Clients] Edit load failed:", err);
-        holder.innerHTML = `<p>Error loading client: ${escapeHtml(err.message || "Unknown error")}</p>`;
-      }
-    }
-
-    /* -------------------------------------------------------
-       FILTER BUTTONS
-    ------------------------------------------------------- */
     searchInput.addEventListener("keydown", e => {
       if (e.key === "Enter") {
         e.preventDefault();
