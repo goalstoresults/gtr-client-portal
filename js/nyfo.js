@@ -1,18 +1,20 @@
 // js/nyfo.js
 import { renderClientAdmin } from "./nyfo/client-admin.js";
 
+const NYFO_SHELL = `
+  <nav class="subtabs" id="nyfo-subtabs">
+    <button data-subtab="clients">Clients</button>
+  </nav>
+  <div id="nyfoContent"></div>
+`;
+
 export async function loadNyfoTab({ portalState, tabContent }) {
-  tabContent.innerHTML = `
-    <section class="card">
-      <nav id="nyfo-subtabs" class="subtabs" style="margin-bottom:12px;">
-        <button data-subtab="clients">Clients</button>
-      </nav>
-      <div id="nyfo-content"></div>
-    </section>
-  `;
+  if (!tabContent.querySelector("#nyfo-subtabs")) {
+    tabContent.innerHTML = NYFO_SHELL;
+  }
 
   const nav = tabContent.querySelector("#nyfo-subtabs");
-  const content = tabContent.querySelector("#nyfo-content");
+  const content = tabContent.querySelector("#nyfoContent");
 
   const subtabMap = {
     "clients": ({ portalState, content }) => renderClientAdmin(content, portalState)
