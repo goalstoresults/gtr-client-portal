@@ -96,7 +96,7 @@ export async function renderClientAdmin(container, portalState) {
     let openId = null;
 
     const [clientsRes, fieldsRes] = await Promise.all([
-      fetch(`${CONTACTS_API}/contacts/search?${new URLSearchParams({ project, contact_type: "Client" })}`, { cache: "no-cache" }),
+      fetch(`${CONTACTS_API}/nyfo/clients?${new URLSearchParams({ project })}`, { cache: "no-cache" }),
       fetch(`${ONBOARDING_API}/api/contact_onboarding/fields?${new URLSearchParams({ project })}`, { cache: "no-cache" })
     ]);
     const clientsData = await clientsRes.json();
