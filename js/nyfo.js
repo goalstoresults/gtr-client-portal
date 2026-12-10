@@ -1,5 +1,5 @@
 // js/nyfo.js
-import { loadClientsTab } from "./nyfo/clients.js";
+import { renderClientAdmin } from "./nyfo/client-admin.js";
 
 export async function loadNyfoTab({ portalState, tabContent }) {
   tabContent.innerHTML = `
@@ -15,7 +15,7 @@ export async function loadNyfoTab({ portalState, tabContent }) {
   const content = tabContent.querySelector("#nyfo-content");
 
   const subtabMap = {
-    "clients": loadClientsTab
+    "clients": ({ portalState, content }) => renderClientAdmin(content, portalState)
   };
 
   async function activate(subtab) {
@@ -38,6 +38,5 @@ export async function loadNyfoTab({ portalState, tabContent }) {
     btn.addEventListener("click", () => activate(btn.dataset.subtab));
   });
 
-  // Default subtab
   await activate("clients");
 }
