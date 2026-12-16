@@ -14,7 +14,7 @@ export const COLUMNS = [
   { key: "nyfo_support_lead",     label: "Support" },
   { key: "nyfo_quicken_lead",     label: "Quicken" },
   { key: "nyfo_home_visit_lead",  label: "Home Visit" },
-  { key: "nyfo_fiduciary_lead",   label: "Fiduc" },
+  { key: "nyfo_fiduciary_lead",   label: "Fiduciary" },
   { key: "onboarding_start_date", label: "Start Date", type: "date" }
 ];
 
