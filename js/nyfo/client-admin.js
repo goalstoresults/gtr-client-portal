@@ -8,7 +8,7 @@ import { splitVals, sectionsHtml, collectValues, wireLeadControls } from "../sha
 const CONTACTS_API = "https://contacts-module.dennis-e64.workers.dev";
 const ONBOARDING_API = "https://client-portal-api.dennis-e64.workers.dev";
 
-const COLUMNS = [
+export const COLUMNS = [
   { key: "client_name",           label: "Client" },
   { key: "nyfo_client_lead",      label: "Client Manager" },
   { key: "nyfo_support_lead",     label: "Support" },
@@ -18,14 +18,14 @@ const COLUMNS = [
   { key: "onboarding_start_date", label: "Start Date", type: "date" }
 ];
 
-const clientName = c => {
+export const clientName = c => {
   const person = [c.last_name, c.first_name].filter(Boolean).join(", ");
   return person || c.business_name || c.search_name || "(no name)";
 };
 
 const fmtLeads = v => splitVals(v).join(" / ");
 
-function parseDate(v) {
+export function parseDate(v) {
   const s = String(v || "").trim();
   if (!s || s.toLowerCase() === "none") return null;
   let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
