@@ -12,13 +12,35 @@ const ROLE_COLS = COLUMNS.filter(c => c.key.endsWith("_lead"));
 const pad = n => String(n).padStart(2, "0");
 const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
-// Hook: jump to Contacts top tab > Details subtab for this contact.
-function openContact(contactId, portalState) {
-  if (typeof portalState.openContact === "function") {
-    portalState.openContact(contactId);
-  } else {
-    console.warn("[Summary] portalState.openContact not wired yet. contact_id =", contactId);
+// Jump to Contacts top tab > Details subtab for this contact.
+function openContact(contact, portalState) {
+  const tabBtn = document.querySelector('#tabs button[data-tab="1"]'); // Contacts
+  if (!tabBtn) {
+    console.warn("[Summary] Contacts tab button not found.");
+    return;
   }
+
+  tabBtn.click();
+
+  let tries = 0;
+  const timer = setInterval(() => {
+    const detailsBtn = document.querySelector('#contacts-subtabs button[data-subtab="details"]');
+
+    if (detailsBtn || ++tries > 100) {
+      clearInterval(timer);
+      if (!detailsBtn) {
+        console.warn("[Summary] Contacts > Details subtab not found.");
+        return;
+      }
+
+      // Set after the Contacts tab loads, because loadTab() clears selectedContactName.
+      portalState.selectedContactId = contact.contact_id;
+      portalState.selectedContactName = clientName(contact);
+      portalState.selectedContactEmail = contact.email || "";
+
+      detailsBtn.click();
+    }
+  }, 50);
 }
 
 export async function renderClientSummary(container, portalState) {
@@ -80,7 +102,7 @@ export async function renderClientSummary(container, portalState) {
 
   try {
     container.innerHTML = `
-      <section class="card">
+      <section class="card" id="sumRoot">
         <h2>Summary for ${escapeHtml(portalState.display_name || project)}</h2>
 
         <div style="display:flex; gap:16px; flex-wrap:wrap; align-items:flex-end; margin-bottom:12px;">
@@ -98,6 +120,7 @@ export async function renderClientSummary(container, portalState) {
         <div id="sumRoles">(loading…)</div>
       </section>`;
 
+    const root     = container.querySelector("#sumRoot");
     const newDiv   = container.querySelector("#sumNew");
     const rolesDiv = container.querySelector("#sumRoles");
     const fromIn   = container.querySelector("#sumFrom");
@@ -154,12 +177,13 @@ export async function renderClientSummary(container, portalState) {
         </table>`;
     }
 
-    // One delegated click handler for counts + client links
-    container.addEventListener("click", e => {
+    // One delegated click handler on this render's own section (not the reused container)
+    root.addEventListener("click", e => {
       const link = e.target.closest(".sum-client-link");
       if (link) {
         e.preventDefault();
-        openContact(link.dataset.contact, portalState);
+        const contact = clients.find(c => String(c.contact_id) === link.dataset.contact);
+        if (contact) openContact(contact, portalState);
         return;
       }
 
