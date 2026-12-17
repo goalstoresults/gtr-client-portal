@@ -76,7 +76,12 @@ export async function renderContactOnboarding(container, portalState) {
         const res = await fetch(`${API_BASE}/api/contact_onboarding`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ project, contact_id: contactId, values })
+          body: JSON.stringify({
+            project,
+            contact_id: contactId,
+            staff_id: portalState.user_id || "",
+            values
+          })
         });
         const result = await res.json().catch(() => ({}));
         if (!res.ok || !result.success) throw new Error(result?.error || `HTTP ${res.status}`);
