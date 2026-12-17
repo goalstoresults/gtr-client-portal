@@ -265,6 +265,10 @@ export async function renderAddContactForm(container, portalState) {
     payload.project = projectId;
     payload.created_at = new Date().toISOString();
 
+    // Who created the contact (recorded in the timeline).
+    payload.created_by_user_id = portalState.user_id || null;
+    payload.created_by_source = "portal";
+
     // Build contact_name with fallback to business_name.
     const first = formData.get("first_name") || "";
     const last = formData.get("last_name") || "";
