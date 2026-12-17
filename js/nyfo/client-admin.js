@@ -25,6 +25,10 @@ export const clientName = c => {
 
 const fmtLeads = v => splitVals(v).join(" / ");
 
+// Logged-in staff member's id, sent with saves so the timeline can record who edited.
+const currentStaffId = state =>
+  state.staff_id ?? state.staffId ?? state.staff?.staff_id ?? "";
+
 export function parseDate(v) {
   const s = String(v || "").trim();
   if (!s || s.toLowerCase() === "none") return null;
@@ -267,7 +271,12 @@ export async function renderClientAdmin(container, portalState) {
             const saveRes = await fetch(`${ONBOARDING_API}/api/contact_onboarding`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ project, contact_id: contactId, values })
+              body: JSON.stringify({
+                project,
+                contact_id: contactId,
+                staff_id: currentStaffId(portalState),
+                values
+              })
             });
             const result = await saveRes.json().catch(() => ({}));
             if (!saveRes.ok || !result.success) throw new Error(result?.error || `HTTP ${saveRes.status}`);
