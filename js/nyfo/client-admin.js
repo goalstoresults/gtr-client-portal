@@ -26,8 +26,7 @@ export const clientName = c => {
 const fmtLeads = v => splitVals(v).join(" / ");
 
 // Logged-in staff member's id, sent with saves so the timeline can record who edited.
-const currentStaffId = state =>
-  state.staff_id ?? state.staffId ?? state.staff?.staff_id ?? "";
+const currentStaffId = state => state.user_id ?? "";
 
 export function parseDate(v) {
   const s = String(v || "").trim();
