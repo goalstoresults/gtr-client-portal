@@ -205,7 +205,7 @@ export async function renderContactDetails(container, portalState, contactId) {
   /* -------------------------------------------------------
      SAVE BUTTON HANDLER
   ------------------------------------------------------- */
-  document.getElementById("btnSaveContact").addEventListener("click", () => {
+  document.getElementById("btnSaveContact")?.addEventListener("click", () => {
     form.requestSubmit();
   });
 
@@ -236,6 +236,10 @@ export async function renderContactDetails(container, portalState, contactId) {
 
     updates.updated_at = new Date().toISOString();
 
+    // Who made the edit (recorded in the timeline)
+    updates.updated_by_user_id = portalState.user_id || null;
+    updates.updated_by_source = "portal";
+
     try {
       const res = await fetch(
         `https://contacts-module.dennis-e64.workers.dev/contacts/edit/${contactId}`,
@@ -264,7 +268,7 @@ export async function renderContactDetails(container, portalState, contactId) {
   /* -------------------------------------------------------
      DELETE CONTACT
   ------------------------------------------------------- */
-  document.getElementById("btnDeleteContact").addEventListener("click", async () => {
+  document.getElementById("btnDeleteContact")?.addEventListener("click", async () => {
     if (!confirm("Delete this contact?")) return;
 
     await fetch(
