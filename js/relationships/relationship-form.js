@@ -4,6 +4,9 @@
 import { escapeHtml, formatDateTime } from "../utilities.js";
 import { renderContactRelationships } from "../contacts/tab-relationships.js";
 
+const FINANCIALS_API = "https://financials-module.dennis-e64.workers.dev";
+const PAYMENT_DEFAULT_CHECK = 5;
+
 /* -------------------------------------------------------
 SHARED RELATIONSHIP FORM (Add/Edit)
 ------------------------------------------------------- */
@@ -128,6 +131,9 @@ export async function openRelationshipForm(container, portalState, {
         <div id="relResults" class="muted">(enter a name and click Find)</div>
       </section>
 
+      <!-- Past payments grid (filled after a financial referral is saved) -->
+      <div id="pastPaymentsPanel" style="margin-top:20px;"></div>
+
     </section>
   `;
 
@@ -198,10 +204,10 @@ export async function openRelationshipForm(container, portalState, {
     }
 
     const filters = [`project.eq.${projectId}`];
-    
-    // 🚫 EXCLUDE the current contact from search results
+
+    // EXCLUDE the current contact from search results
     filters.push(`contact_id.neq.${contactId}`);
-    
+
     if (first) filters.push(`first_name.ilike.${first}*`);
     if (last) filters.push(`last_name.ilike.${last}*`);
 
@@ -307,6 +313,30 @@ export async function openRelationshipForm(container, portalState, {
 
       alert("✅ Relationship saved.");
 
+      // Financial referral newly on (or referrer changed): offer past payments
+      const referralTurnedOn =
+        payload.financial_referral &&
+        (mode === "add" ||
+          !relationship?.financial_referral ||
+          relationship?.related_contact_id !== payload.related_contact_id);
+
+      if (referralTurnedOn) {
+        form.querySelectorAll("input, select, textarea, button")
+          .forEach(el => (el.disabled = true));
+
+        await showPastPaymentsGrid({
+          panel: document.getElementById("pastPaymentsPanel"),
+          projectId,
+          clientContactId: payload.source_contact_id,
+          referralId: payload.related_contact_id,
+          referralName:
+            document.querySelector('input[name="related_contact_id"] + span')?.textContent ||
+            payload.related_contact_id,
+          onDone
+        });
+        return;
+      }
+
       if (onDone) {
         await onDone();
       }
@@ -318,3 +348,145 @@ export async function openRelationshipForm(container, portalState, {
   });
 
 } // end openRelationshipForm()
+
+/* -------------------------------------------------------
+PAST PAYMENTS GRID (assign new financial referral)
+------------------------------------------------------- */
+async function showPastPaymentsGrid({
+  panel,
+  projectId,
+  clientContactId,
+  referralId,
+  referralName,
+  onDone
+}) {
+  if (!panel) {
+    if (onDone) await onDone();
+    return;
+  }
+
+  panel.style.cssText = "margin-top:20px;border-top:1px solid #ddd;padding-top:16px;";
+  panel.innerHTML = `<p class="muted">Looking for past payments...</p>`;
+
+  let rows = [];
+
+  try {
+    const res = await fetch(
+      `${FINANCIALS_API}/payments/details?project=${encodeURIComponent(projectId)}&contact_id=${encodeURIComponent(clientContactId)}`,
+      { cache: "no-cache" }
+    );
+    const data = await res.json();
+    rows = Array.isArray(data) ? data : [];
+  } catch (err) {
+    console.error(err);
+    panel.innerHTML = `
+      <p style="color:#b00020;">Could not load past payments.</p>
+      <button type="button" class="btn-secondary" id="ppDone">Close</button>
+    `;
+    panel.querySelector("#ppDone").onclick = () => onDone && onDone();
+    return;
+  }
+
+  // Only payments with no real referral yet (NULL or self-referral)
+  rows = rows
+    .filter(r => !r.referral_id || r.referral_id === r.contact_id)
+    .sort((a, b) =>
+      String(b.transaction_date || "").localeCompare(String(a.transaction_date || ""))
+    );
+
+  if (!rows.length) {
+    panel.innerHTML = `
+      <p>No past payments need a referral assigned.</p>
+      <button type="button" class="btn-primary" id="ppDone">Done</button>
+    `;
+    panel.querySelector("#ppDone").onclick = () => onDone && onDone();
+    return;
+  }
+
+  panel.innerHTML = `
+    <h4>Assign past payments to ${escapeHtml(referralName)}</h4>
+    <p class="muted">Check the payments that should now belong to this referral.</p>
+
+    <table class="notes-table">
+      <thead>
+        <tr>
+          <th><input type="checkbox" id="ppAll"></th>
+          <th>Date</th>
+          <th>Amount</th>
+          <th>Invoice #</th>
+          <th>Description</th>
+          <th>Current referral</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rows.map((r, i) => `
+          <tr>
+            <td>
+              <input type="checkbox" class="ppChk"
+                value="${escapeHtml(String(r.revenue_id))}"
+                ${i < PAYMENT_DEFAULT_CHECK ? "checked" : ""}>
+            </td>
+            <td>${escapeHtml(r.transaction_date || "")}</td>
+            <td>${escapeHtml((Number(r.amount) || 0).toFixed(2))}</td>
+            <td>${escapeHtml(r.invoice_number || "")}</td>
+            <td>${escapeHtml(r.description || "")}</td>
+            <td>${r.referral_id ? "Self" : "—"}</td>
+          </tr>
+        `).join("")}
+      </tbody>
+    </table>
+
+    <div style="margin-top:12px; display:flex; gap:12px;">
+      <button type="button" class="btn-primary" id="ppAssign">Assign selected</button>
+      <button type="button" class="btn-secondary" id="ppSkip">Skip</button>
+    </div>
+    <div id="ppStatus" class="muted" style="margin-top:8px;"></div>
+  `;
+
+  const checks = () => [...panel.querySelectorAll(".ppChk")];
+
+  panel.querySelector("#ppAll").onchange = e =>
+    checks().forEach(c => (c.checked = e.target.checked));
+
+  panel.querySelector("#ppSkip").onclick = () => onDone && onDone();
+
+  panel.querySelector("#ppAssign").onclick = async e => {
+    const btn = e.currentTarget;
+    const ids = checks().filter(c => c.checked).map(c => c.value);
+
+    if (!ids.length) {
+      alert("Check at least one payment, or click Skip.");
+      return;
+    }
+
+    btn.disabled = true;
+    panel.querySelector("#ppStatus").textContent = "Assigning...";
+
+    try {
+      const res = await fetch(
+        `${FINANCIALS_API}/payments/assign-referral?project=${encodeURIComponent(projectId)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contact_id: clientContactId,
+            referral_id: referralId,
+            revenue_ids: ids
+          })
+        }
+      );
+
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok || out.success !== true) {
+        throw new Error(out.error || `Failed (${res.status})`);
+      }
+
+      alert(`✅ ${out.updated} payment(s) assigned.`);
+      if (onDone) await onDone();
+    } catch (err) {
+      btn.disabled = false;
+      panel.querySelector("#ppStatus").textContent = "";
+      alert("Assign failed: " + err.message);
+    }
+  };
+}
