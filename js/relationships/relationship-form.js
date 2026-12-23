@@ -1,8 +1,7 @@
 // /js/relationships/relationship-form.js
 // Shared Add/Edit Relationship Form Component
 
-import { escapeHtml, formatDateTime } from "../utilities.js";
-import { renderContactRelationships } from "../contacts/tab-relationships.js";
+import { escapeHtml } from "../utilities.js";
 
 const FINANCIALS_API = "https://financials-module.dennis-e64.workers.dev";
 const PAYMENT_DEFAULT_CHECK = 5;
@@ -142,7 +141,7 @@ export async function openRelationshipForm(container, portalState, {
   ------------------------------------------------------- */
   const typeSelect = document.getElementById("relTypeSelect");
 
-  fetch(`https://lookups-module.dennis-e64.workers.dev/lookups?lookup_type=relationship_type&project=${projectId}`)
+  fetch(`https://lookups-module.dennis-e64.workers.dev/lookups?lookup_type=relationship_type&project=${encodeURIComponent(projectId)}`)
     .then(r => r.json())
     .then(values => {
       if (!Array.isArray(values)) return;
@@ -154,7 +153,8 @@ export async function openRelationshipForm(container, portalState, {
         if (v.value === relationship?.relationship_type) opt.selected = true;
         typeSelect.appendChild(opt);
       });
-    });
+    })
+    .catch(err => console.error("Could not load relationship types", err));
 
   // Auto-check financial referral when type = Referral
   typeSelect.addEventListener("change", () => {
@@ -165,7 +165,7 @@ export async function openRelationshipForm(container, portalState, {
 
   const roleSelect = document.getElementById("relRoleSelect");
 
-  fetch(`https://lookups-module.dennis-e64.workers.dev/lookups?lookup_type=relationship_role&project=${projectId}`)
+  fetch(`https://lookups-module.dennis-e64.workers.dev/lookups?lookup_type=relationship_role&project=${encodeURIComponent(projectId)}`)
     .then(r => r.json())
     .then(values => {
       if (!Array.isArray(values)) return;
@@ -177,7 +177,8 @@ export async function openRelationshipForm(container, portalState, {
         if (v.value === relationship?.relationship_role) opt.selected = true;
         roleSelect.appendChild(opt);
       });
-    });
+    })
+    .catch(err => console.error("Could not load relationship roles", err));
 
   /* -------------------------------------------------------
   CANCEL HANDLER
@@ -206,7 +207,7 @@ export async function openRelationshipForm(container, portalState, {
     const filters = [`project.eq.${projectId}`];
 
     // EXCLUDE the current contact from search results
-    filters.push(`contact_id.neq.${contactId}`);
+    if (sourceId) filters.push(`contact_id.neq.${sourceId}`);
 
     if (first) filters.push(`first_name.ilike.${first}*`);
     if (last) filters.push(`last_name.ilike.${last}*`);
@@ -307,7 +308,7 @@ export async function openRelationshipForm(container, portalState, {
         const existingRows = await checkRes.json().catch(() => []);
 
         const existing = (Array.isArray(existingRows) ? existingRows : []).find(
-          r => r.financial_referral && String(r.id) !== String(relationshipId || "")
+          r => r.financial_referral && String(r.id ?? r.relationship_id ?? "") !== String(relationshipId || "")
         );
 
         if (existing) {
@@ -428,7 +429,7 @@ async function showPastPaymentsGrid({
 
   // Only payments with no real referral yet (NULL or self-referral)
   rows = rows
-    .filter(r => !r.referral_id || r.referral_id === r.contact_id)
+    .filter(r => !r.referral_id || String(r.referral_id) === String(r.contact_id))
     .sort((a, b) =>
       String(b.transaction_date || "").localeCompare(String(a.transaction_date || ""))
     );
@@ -534,4 +535,3 @@ async function showPastPaymentsGrid({
     }
   };
 }
-
