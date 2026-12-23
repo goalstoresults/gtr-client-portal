@@ -298,6 +298,29 @@ export async function openRelationshipForm(container, portalState, {
     }
 
     try {
+      // Only one financial referral is allowed per contact: check first
+      if (payload.financial_referral) {
+        const checkRes = await fetch(
+          `https://contacts-module.dennis-e64.workers.dev/contact_relationships?project=${encodeURIComponent(projectId)}&source_contact_id=${encodeURIComponent(payload.source_contact_id)}`,
+          { cache: "no-cache" }
+        );
+        const existingRows = await checkRes.json().catch(() => []);
+
+        const existing = (Array.isArray(existingRows) ? existingRows : []).find(
+          r => r.financial_referral && String(r.id) !== String(relationshipId || "")
+        );
+
+        if (existing) {
+          const who = existing.related_contact_name || existing.related_contact_id || "another contact";
+          alert(
+            `${sourceName} already has a financial referral (${who}).\n\n` +
+            `Only one is allowed. To change it, click Edit on the existing referral from the Relationships tab, ` +
+            `or uncheck "Financial referral" to save this relationship without it.`
+          );
+          return;
+        }
+      }
+
       const url =
         mode === "edit"
           ? `https://contacts-module.dennis-e64.workers.dev/contact_relationships/${relationshipId}?project=${encodeURIComponent(projectId)}`
@@ -312,7 +335,15 @@ export async function openRelationshipForm(container, portalState, {
       const text = await res.text();
 
       if (!res.ok) {
-        alert(`❌ Save failed: ${text}`);
+        if (text.includes("uniq_financial_referral_per_source")) {
+          alert(
+            "❌ This contact already has a financial referral.\n\n" +
+            "Only one is allowed. Edit or delete the existing financial referral first, " +
+            "or save this relationship without the Financial referral box checked."
+          );
+        } else {
+          alert(`❌ Save failed: ${text}`);
+        }
         return;
       }
 
