@@ -4,6 +4,8 @@
 import { escapeHtml, formatDateTime } from "../utilities.js";
 import { openRelationshipForm } from "../relationships/relationship-form.js";
 
+const FINANCIALS_API = "https://financials-module.dennis-e64.workers.dev";
+
 /* -------------------------------------------------------
 MAIN ENTRY: Render Relationships Tab
 ------------------------------------------------------- */
@@ -64,7 +66,7 @@ export async function renderContactRelationships(container, portalState, contact
   /* -------------------------------------------------------
      ADD RELATIONSHIP (Shared Form)
   ------------------------------------------------------- */
-  container.querySelector("#btnAddSourceRel").addEventListener("click", () => {
+  container.querySelector("#btnAddSourceRel")?.addEventListener("click", () => {
     openRelationshipForm(container, portalState, {
       mode: "add",
       contactId,
@@ -85,6 +87,8 @@ async function renderContactRelationshipsSource(container, portalState, contactI
 
   let rows = await res.json();
   if (!Array.isArray(rows)) rows = [];
+
+  const rowById = new Map(rows.map(r => [String(r.id), r]));
 
   container.innerHTML = `
     <table class="notes-table">
@@ -160,16 +164,72 @@ async function renderContactRelationshipsSource(container, portalState, contactI
   });
 
   /* -------------------------------------------------------
-     DELETE
+     DELETE (clears referral on payments first if financial)
   ------------------------------------------------------- */
   container.querySelectorAll(".btn-delete").forEach(btn => {
     btn.addEventListener("click", async () => {
-      if (!confirm("Delete this relationship?")) return;
+      const rel = rowById.get(String(btn.dataset.id));
+      const isFinancial = !!rel?.financial_referral;
 
-      await fetch(
-        `https://contacts-module.dennis-e64.workers.dev/contact_relationships/${btn.dataset.id}?project=${portalState.project}`,
-        { method: "DELETE" }
-      );
+      const message = isFinancial
+        ? "Delete this financial referral?\n\nPayments assigned to this referral will have the referral cleared."
+        : "Delete this relationship?";
+
+      if (!confirm(message)) return;
+
+      btn.disabled = true;
+      let clearedCount = 0;
+
+      try {
+        // 1. Clear the referral on payments BEFORE deleting the relationship
+        if (isFinancial) {
+          const clearRes = await fetch(
+            `${FINANCIALS_API}/payments/clear-referral?project=${encodeURIComponent(portalState.project)}`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                contact_id: rel.source_contact_id || contactId,
+                referral_id: rel.related_contact_id
+              })
+            }
+          );
+
+          const clearOut = await clearRes.json().catch(() => ({}));
+
+          if (!clearRes.ok || clearOut.success === false || clearOut.error) {
+            throw new Error(
+              "Could not clear the referral on payments. The relationship was NOT deleted.\n\n" +
+              (clearOut.error || `HTTP ${clearRes.status}`)
+            );
+          }
+
+          clearedCount = Number(clearOut.cleared ?? clearOut.updated ?? 0);
+        }
+
+        // 2. Delete the relationship
+        const delRes = await fetch(
+          `https://contacts-module.dennis-e64.workers.dev/contact_relationships/${btn.dataset.id}?project=${encodeURIComponent(portalState.project)}`,
+          { method: "DELETE" }
+        );
+
+        if (!delRes.ok) {
+          const text = await delRes.text().catch(() => "");
+          throw new Error(
+            (isFinancial ? `Payments were cleared (${clearedCount}), but the relationship delete failed.\n\n` : "Delete failed.\n\n") +
+            text
+          );
+        }
+
+        alert(
+          isFinancial
+            ? `✅ Relationship deleted. Referral cleared on ${clearedCount} payment(s).`
+            : "✅ Relationship deleted."
+        );
+      } catch (err) {
+        console.error(err);
+        alert("❌ " + err.message);
+      }
 
       await renderContactRelationshipsSource(container, portalState, contactId);
     });
