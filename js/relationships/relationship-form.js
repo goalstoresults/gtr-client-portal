@@ -252,7 +252,12 @@ export async function openRelationshipForm(container, portalState, {
           if (hidden) hidden.value = id || "";
           if (label) label.textContent = name || "(unknown)";
 
-          alert("✅ Related contact selected.");
+          // Close and reset the picker so it doesn't linger
+          const picker = document.getElementById("relatedPicker");
+          if (picker) picker.style.display = "none";
+          document.getElementById("rel-first").value = "";
+          document.getElementById("rel-last").value = "";
+          relResults.innerHTML = "(enter a name and click Find)";
         });
       });
 
@@ -323,6 +328,9 @@ export async function openRelationshipForm(container, portalState, {
       if (referralTurnedOn) {
         form.querySelectorAll("input, select, textarea, button")
           .forEach(el => (el.disabled = true));
+
+        const pickerEl = document.getElementById("relatedPicker");
+        if (pickerEl) pickerEl.style.display = "none";
 
         await showPastPaymentsGrid({
           panel: document.getElementById("pastPaymentsPanel"),
@@ -477,8 +485,13 @@ async function showPastPaymentsGrid({
       );
 
       const out = await res.json().catch(() => ({}));
+
       if (!res.ok || out.success !== true) {
-        throw new Error(out.error || `Failed (${res.status})`);
+        throw new Error(
+          (out.error || `Failed (${res.status})`) +
+          (out.status ? `\nDB status: ${out.status}` : "") +
+          (out.details ? `\n\n${out.details}` : "")
+        );
       }
 
       alert(`✅ ${out.updated} payment(s) assigned.`);
